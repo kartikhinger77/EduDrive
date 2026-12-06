@@ -1,0 +1,380 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailKey(id) {
+      return id is string && id.size() >= 3 && id.size() <= 160 && id.matches('^[a-zA-Z0-9_.+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBootstrapAdmin() {
+      return isEmailVerified() && request.auth.token.email == 'coder.hacker.12.8@gmail.com';
+    }
+
+    function isInvitedAdmin() {
+      return isEmailVerified() &&
+        exists(/databases/$(database)/documents/adminInvites/$(request.auth.token.email.lower()));
+    }
+
+    function isAdmin() {
+      return isEmailVerified() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        isBootstrapAdmin()
+      );
+    }
+
+    function isOwner(uid) {
+      return isEmailVerified() && request.auth.uid == uid;
+    }
+
+    function isActiveTeacher() {
+      return isEmailVerified() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active';
+    }
+
+    // Validation Blueprints (synchronized with firebase-blueprint.json)
+    function isValidAdminRole(data, docUid) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt']) &&
+        data.uid == docUid &&
+        isValidId(data.uid) &&
+        data.email is string &&
+        data.email.size() >= 3 &&
+        data.email.size() <= 160 &&
+        data.grantedBy is string &&
+        data.grantedBy.size() >= 1 &&
+        data.grantedBy.size() <= 128 &&
+        data.grantedBy.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAdminInvite(data, emailKey) {
+      return data.keys().hasAll(['email', 'displayName', 'grantedByUid', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'displayName', 'grantedByUid', 'createdAt']) &&
+        data.email == emailKey &&
+        isValidEmailKey(data.email) &&
+        data.displayName is string &&
+        data.displayName.size() >= 2 &&
+        data.displayName.size() <= 80 &&
+        data.grantedByUid is string &&
+        isValidId(data.grantedByUid) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserAccount(data, docUid) {
+      return data.keys().hasAll([
+        'uid', 'displayName', 'email', 'photoURL', 'role', 'status',
+        'schoolName', 'subjects', 'gradesTaught', 'bio', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid', 'displayName', 'email', 'photoURL', 'role', 'status',
+        'schoolName', 'subjects', 'gradesTaught', 'bio', 'createdAt', 'updatedAt'
+      ]) &&
+      data.uid == docUid &&
+      isValidId(data.uid) &&
+      data.displayName is string &&
+      data.displayName.size() >= 2 &&
+      data.displayName.size() <= 80 &&
+      data.email is string &&
+      data.email.size() >= 3 &&
+      data.email.size() <= 160 &&
+      data.photoURL is string &&
+      data.photoURL.size() <= 500 &&
+      data.role in ['teacher', 'admin'] &&
+      data.status in ['active', 'suspended'] &&
+      data.schoolName is string &&
+      data.schoolName.size() <= 120 &&
+      data.subjects is list &&
+      data.subjects.size() <= 8 &&
+      (data.subjects.size() == 0 || (data.subjects[0] is string && data.subjects[0].size() <= 40)) &&
+      data.gradesTaught is list &&
+      data.gradesTaught.size() <= 12 &&
+      (data.gradesTaught.size() == 0 || (data.gradesTaught[0] is int && data.gradesTaught[0] >= 1 && data.gradesTaught[0] <= 12)) &&
+      data.bio is string &&
+      data.bio.size() <= 400 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidGradePdf(data) {
+      return data.keys().hasAll([
+        'title', 'description', 'grade', 'subject', 'chapter',
+        'fileName', 'fileSizeBytes', 'chunkCount', 'uploadId', 'sourceType',
+        'teacherUid', 'teacherName', 'schoolName', 'status', 'featured',
+        'viewCount', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'title', 'description', 'grade', 'subject', 'chapter',
+        'fileName', 'fileSizeBytes', 'chunkCount', 'uploadId', 'sourceType',
+        'teacherUid', 'teacherName', 'schoolName', 'status', 'featured',
+        'viewCount', 'createdAt', 'updatedAt'
+      ]) &&
+      data.title is string &&
+      data.title.size() >= 2 &&
+      data.title.size() <= 140 &&
+      data.description is string &&
+      data.description.size() <= 600 &&
+      data.grade is int &&
+      data.grade >= 1 &&
+      data.grade <= 12 &&
+      data.subject is string &&
+      data.subject.size() >= 2 &&
+      data.subject.size() <= 50 &&
+      data.chapter is string &&
+      data.chapter.size() <= 100 &&
+      data.fileName is string &&
+      data.fileName.size() >= 1 &&
+      data.fileName.size() <= 180 &&
+      data.fileSizeBytes is int &&
+      data.fileSizeBytes >= 1 &&
+      data.chunkCount is int &&
+      data.chunkCount >= 0 &&
+      data.chunkCount <= 40 &&
+      data.uploadId is string &&
+      data.uploadId.size() >= 4 &&
+      data.uploadId.size() <= 64 &&
+      data.uploadId.matches('^[a-zA-Z0-9_\\-]+$') &&
+      data.sourceType == 'pc_upload' &&
+      data.teacherUid is string &&
+      isValidId(data.teacherUid) &&
+      data.teacherName is string &&
+      data.teacherName.size() >= 2 &&
+      data.teacherName.size() <= 80 &&
+      data.schoolName is string &&
+      data.schoolName.size() <= 120 &&
+      data.status in ['published', 'archived'] &&
+      data.featured is bool &&
+      data.viewCount is int &&
+      data.viewCount >= 0 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidPdfChunk(data) {
+      return data.keys().hasAll(['index', 'uploadId', 'data', 'createdAt']) &&
+        data.keys().hasOnly(['index', 'uploadId', 'data', 'createdAt']) &&
+        data.index is int &&
+        data.index >= 0 &&
+        data.index < 40 &&
+        data.uploadId is string &&
+        data.uploadId.size() >= 4 &&
+        data.uploadId.size() <= 64 &&
+        data.uploadId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.data is string &&
+        data.data.size() >= 1 &&
+        data.data.size() <= 650000 &&
+        data.createdAt is timestamp;
+    }
+
+    function isPdfPublished(pdfId) {
+      return exists(/databases/$(database)/documents/pdfs/$(pdfId)) &&
+        get(/databases/$(database)/documents/pdfs/$(pdfId)).data.status == 'published';
+    }
+
+    function isPdfOwner(pdfId) {
+      return isEmailVerified() &&
+        exists(/databases/$(database)/documents/pdfs/$(pdfId)) &&
+        get(/databases/$(database)/documents/pdfs/$(pdfId)).data.teacherUid == request.auth.uid;
+    }
+
+    // Collection: /admins/{uid}
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) &&
+        isEmailVerified() &&
+        isValidAdminRole(incoming(), uid) &&
+        incoming().createdAt == request.time &&
+        (
+          (isBootstrapAdmin() && uid == request.auth.uid && incoming().grantedBy == 'bootstrap') ||
+          (isInvitedAdmin() && uid == request.auth.uid && incoming().grantedBy == 'invite') ||
+          isAdmin()
+        );
+      allow update: if false;
+      allow delete: if isValidId(uid) && isAdmin() && uid != request.auth.uid;
+    }
+
+    // Collection: /adminInvites/{emailKey}
+    match /adminInvites/{emailKey} {
+      allow get: if isValidEmailKey(emailKey) &&
+        isEmailVerified() &&
+        (request.auth.token.email.lower() == emailKey || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidEmailKey(emailKey) &&
+        isAdmin() &&
+        isValidAdminInvite(incoming(), emailKey) &&
+        incoming().grantedByUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidEmailKey(emailKey) && isAdmin();
+    }
+
+    // Collection: /users/{uid} (PII Isolated: only owner or admin can read/list)
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) &&
+        isEmailVerified() &&
+        isValidUserAccount(incoming(), uid) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isOwner(uid) &&
+            incoming().email == request.auth.token.email &&
+            incoming().status == 'active' &&
+            (
+              incoming().role == 'teacher' ||
+              ((isBootstrapAdmin() || isInvitedAdmin()) && incoming().role == 'admin')
+            )
+          ) ||
+          isAdmin()
+        );
+      allow update: if isValidId(uid) &&
+        isEmailVerified() &&
+        isValidUserAccount(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isOwner(uid) &&
+            incoming().email == existing().email &&
+            incoming().status == existing().status &&
+            (
+              (
+                incoming().role == existing().role &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'displayName', 'photoURL', 'schoolName', 'subjects', 'gradesTaught', 'bio', 'updatedAt'
+                ])
+              ) ||
+              (
+                (isBootstrapAdmin() || isInvitedAdmin()) &&
+                incoming().role == 'admin' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'displayName', 'photoURL', 'role', 'schoolName', 'subjects', 'gradesTaught', 'bio', 'updatedAt'
+                ])
+              )
+            )
+          ) ||
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'photoURL', 'role', 'status', 'schoolName', 'subjects', 'gradesTaught', 'bio', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(uid) && isAdmin() && uid != request.auth.uid;
+    }
+
+    // Collection: /pdfs/{pdfId} (Publicly readable when published for zero-account students)
+    match /pdfs/{pdfId} {
+      allow get: if isValidId(pdfId) && (
+        existing().status == 'published' ||
+        isAdmin() ||
+        (isEmailVerified() && existing().teacherUid == request.auth.uid)
+      );
+      allow list: if existing().status == 'published' ||
+        isAdmin() ||
+        (isEmailVerified() && existing().teacherUid == request.auth.uid);
+      allow create: if isValidId(pdfId) &&
+        isEmailVerified() &&
+        isValidGradePdf(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        incoming().viewCount == 0 &&
+        (
+          (incoming().teacherUid == request.auth.uid && incoming().featured == false && isActiveTeacher()) ||
+          isAdmin()
+        );
+      allow update: if isValidId(pdfId) &&
+        isEmailVerified() &&
+        isValidGradePdf(incoming()) &&
+        incoming().teacherUid == existing().teacherUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            existing().teacherUid == request.auth.uid &&
+            isActiveTeacher() &&
+            incoming().featured == existing().featured &&
+            incoming().viewCount == existing().viewCount &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'grade', 'subject', 'chapter',
+              'fileName', 'fileSizeBytes', 'chunkCount', 'uploadId', 'sourceType',
+              'teacherName', 'schoolName', 'status', 'updatedAt'
+            ])
+          ) ||
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'grade', 'subject', 'chapter',
+              'fileName', 'fileSizeBytes', 'chunkCount', 'uploadId', 'sourceType',
+              'teacherName', 'schoolName', 'status', 'featured', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(pdfId) &&
+        isEmailVerified() &&
+        (
+          (existing().teacherUid == request.auth.uid && isActiveTeacher()) ||
+          isAdmin()
+        );
+
+      // Subcollection: /pdfs/{pdfId}/chunks/{chunkId}
+      match /chunks/{chunkId} {
+        allow get: if isValidId(pdfId) && isValidId(chunkId) && (
+          isPdfPublished(pdfId) ||
+          isAdmin() ||
+          isPdfOwner(pdfId)
+        );
+        allow list: if isValidId(pdfId) && (
+          isPdfPublished(pdfId) ||
+          isAdmin() ||
+          isPdfOwner(pdfId)
+        );
+        allow create: if isValidId(pdfId) &&
+          isValidId(chunkId) &&
+          isEmailVerified() &&
+          isValidPdfChunk(incoming()) &&
+          incoming().createdAt == request.time &&
+          ((isPdfOwner(pdfId) && isActiveTeacher()) || isAdmin());
+        allow update: if false;
+        allow delete: if isValidId(pdfId) &&
+          isValidId(chunkId) &&
+          isEmailVerified() &&
+          ((isPdfOwner(pdfId) && isActiveTeacher()) || isAdmin());
+      }
+    }
+
+    // Startup connection probe
+    match /test/{docId} {
+      allow get: if isValidId(docId);
+    }
+  }
+}

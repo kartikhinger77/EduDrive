@@ -1,0 +1,6 @@
+{
+  "name": "EduDrive K-12",
+  "description": "Grade 1 to 12 study PDF library powered by Google Drive, public teacher publishing, full admin account governance, and voice, hand gesture, and eye control.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
